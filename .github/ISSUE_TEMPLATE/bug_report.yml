@@ -1,0 +1,68 @@
+name: Bug report
+description: leakmeter does not work as documented.
+type: Bug
+labels: ["type/bug", "status/triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please search the open issues first.
+        **Do not report security issues here.** Report them privately, as [SECURITY.md](https://github.com/Diafyx/leakmeter/blob/main/SECURITY.md) explains.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What went wrong. Paste any error message in full.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The smallest code or steps that show the bug. Code that runs as is helps most. Put code between lines of three backticks.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: What you expected to happen instead.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: leakmeter version or commit
+      placeholder: "0.1.0 or 1a2b3c4"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: interface
+    attributes:
+      label: How do you use leakmeter?
+      options:
+        - Claude Code plugin
+        - Command line
+        - CI
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python version, and the versions of CBMC, Ganak and ApproxMC.
+      placeholder: "Ubuntu 24.04, Python 3.12, CBMC 6.11.0, Ganak 2.10.1"
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Logs or other context
+      description: Anything else that helps, such as the harness or the engine logs. Never paste real secrets.
