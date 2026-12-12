@@ -1,0 +1,10 @@
+# Local tools and scratch files
+.tools/
+.tmp/
+
+# Python
+__pycache__/
+*.egg-info/
+.venv/
+build/
+dist/
