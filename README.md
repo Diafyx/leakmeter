@@ -15,7 +15,7 @@ The number is log2 of how many different outcomes the secret can cause. The goal
 
 ## Status
 
-Pre-alpha. There is nothing to install yet. The numbers above come from a proof of concept. Work is tracked in the [milestones](https://github.com/Diafyx/leakmeter/milestones).
+Pre-alpha. There is nothing to install yet. The numbers above come from the [proof of concept](poc/README.md). The plan for the first release is in the [design](docs/DESIGN.md), and [PRIOR_ART.md](PRIOR_ART.md) lists related work. Work is tracked in the [milestones](https://github.com/Diafyx/leakmeter/milestones).
 
 ## Contributing
 
