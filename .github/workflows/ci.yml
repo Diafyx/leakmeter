@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  # Once a week, to notice if an engine download disappears.
+  schedule:
+    - cron: "23 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Measures functions with known answers and checks that unsafe ones are
+  # refused. The engines are downloaded every time, so their checksums are
+  # checked on every run.
+  poc:
+    name: poc
+    # Not ubuntu-latest: the CBMC package is built for Ubuntu 24.04.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the engines
+        run: bash poc/setup_engines.sh
+      - name: Run the proof of concept
+        run: python3 -u poc/leakmeter_poc.py
+
+  # The single required check. It passes only if every job above succeeded.
+  # Add each new job to `needs`.
+  ci-gate:
+    name: ci-gate
+    if: always()
+    needs: [poc]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}

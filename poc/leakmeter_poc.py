@@ -31,6 +31,8 @@ GANAK = ROOT / ".tools/ganak/ganak"
 APPROXMC = ROOT / ".tools/approxmc/approxmc"
 EPSILON, DELTA = 0.8, 0.01
 TIMEOUT = 60
+# ApproxMC is the last resort, so a slow machine gets more time to finish it.
+APPROXMC_TIMEOUT = 300
 
 
 class Refused(Exception):
@@ -41,11 +43,11 @@ class TimedOut(Exception):
     """An engine ran out of time."""
 
 
-def run(cmd, ok=(0,)):
+def run(cmd, ok=(0,), timeout=TIMEOUT):
     try:
-        p = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, timeout=TIMEOUT)
+        p = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        raise TimedOut(f"{Path(str(cmd[0])).name} ran longer than {TIMEOUT} s")
+        raise TimedOut(f"{Path(str(cmd[0])).name} ran longer than {timeout} s")
     if p.returncode not in ok:
         raise RuntimeError(f"{Path(str(cmd[0])).name} exit {p.returncode}\n{p.stdout[-1500:]}{p.stderr[-1500:]}")
     return p
@@ -131,7 +133,8 @@ def count(nvars, clauses, show, work):
         exact = int(m[1])
     except TimedOut:
         pass
-    a = run([APPROXMC, "--epsilon", EPSILON, "--delta", DELTA, cnf], ok=(0, 10, 20)).stdout
+    a = run([APPROXMC, "--epsilon", EPSILON, "--delta", DELTA, cnf],
+            ok=(0, 10, 20), timeout=APPROXMC_TIMEOUT).stdout
     e = re.search(r"^s mc (\d+)", a, re.M)
     if not e:
         raise RuntimeError("no estimate from ApproxMC:\n" + a[-1500:])

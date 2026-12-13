@@ -10,7 +10,16 @@ By taking part, you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). T
 - **Small pull requests.** One issue, one branch, one pull request. Small changes are easier to review and to revert.
 - **Every claim has a test.** A bug fix includes a test that fails without the fix.
 
-Setup and test commands will be added here with the first code.
+## Checks
+
+Until the Python package exists, the proof of concept is the test. Run it on Linux x86-64 or WSL before you open a pull request. [poc/README.md](poc/README.md) lists what you need.
+
+```bash
+bash poc/setup_engines.sh
+python3 poc/leakmeter_poc.py
+```
+
+It must end with `ALL PASSED`. CI runs the same two commands on every pull request and reports one result, `ci-gate`. Do not merge unless `ci-gate` passes.
 
 ## Issues
 
