@@ -1,0 +1,20 @@
+# Weekly version updates. Minor and patch updates share one pull request, and
+# each major update gets its own. A new version waits 14 days, so a bad release
+# is usually found before it gets here. Security fixes do not wait.
+#
+# Dependabot cannot see the engine versions in poc/setup_engines.sh.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 14
+    commit-message:
+      prefix: ci(deps)
+    labels: [dependencies, type/ci, area/ci]
+    groups:
+      actions-minor:
+        update-types: [minor, patch]
