@@ -20,7 +20,59 @@ defaults:
   run:
     shell: bash
 
+env:
+  UV_VERSION: "0.13.10"
+
 jobs:
+  # Formatting, lint, types, spelling and workflow checks.
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      UV_PYTHON: "3.15"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      # With GH_TOKEN set, zizmor also runs its online audits.
+      - run: bash scripts/check.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # The oldest and the newest supported Python on each system.
+  test:
+    name: test (${{ matrix.os }}, ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.10", "3.15"]
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv run --locked pytest
+      # The tests use the source folder. This checks what users will install.
+      - name: Install the wheel in a clean environment and run it
+        run: |
+          uv build --wheel
+          uv run --isolated --no-project --with dist/*.whl leakmeter --version
+
   # Measures functions with known answers and checks that unsafe ones are
   # refused. The engines are downloaded every time, so their checksums are
   # checked on every run.
@@ -43,7 +95,7 @@ jobs:
   ci-gate:
     name: ci-gate
     if: always()
-    needs: [poc]
+    needs: [lint, test, poc]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
