@@ -12,14 +12,23 @@ By taking part, you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). T
 
 ## Checks
 
-Until the Python package exists, the proof of concept is the test. Run it on Linux x86-64 or WSL before you open a pull request. [poc/README.md](poc/README.md) lists what you need.
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/) and, for the first command, `bash`. uv installs Python and the pinned tools for you.
+
+```bash
+bash scripts/check.sh
+uv run pytest
+```
+
+The first command checks formatting, lint, types, spelling and workflows. The second runs the tests and fails if they cover less than 95% of the package. `uv run ruff format` fixes the formatting.
+
+If you change `poc/`, also run it on Linux x86-64 or WSL. It must end with `ALL PASSED`. [poc/README.md](poc/README.md) lists what you need.
 
 ```bash
 bash poc/setup_engines.sh
 python3 poc/leakmeter_poc.py
 ```
 
-It must end with `ALL PASSED`. CI runs the same two commands on every pull request and reports one result, `ci-gate`. Do not merge unless `ci-gate` passes.
+CI runs all of this on every pull request and reports one result, `ci-gate`. A pull request can only be merged when `ci-gate` passes.
 
 ## Issues
 

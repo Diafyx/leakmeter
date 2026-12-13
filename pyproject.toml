@@ -1,0 +1,95 @@
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14"]
+build-backend = "uv_build"
+
+[project]
+name = "leakmeter"
+version = "0.0.0"
+description = "Measure how many bits of a secret a C function leaks"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "The leakmeter authors" }]
+keywords = ["security", "information-leakage", "side-channel", "model-counting", "cbmc"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Security",
+    "Topic :: Software Development :: Quality Assurance",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.scripts]
+leakmeter = "leakmeter.cli:main"
+
+[project.urls]
+Repository = "https://github.com/Diafyx/leakmeter"
+Issues = "https://github.com/Diafyx/leakmeter/issues"
+
+[dependency-groups]
+# The developer tools, pinned here and in uv.lock.
+dev = [
+    "actionlint-py==1.7.12.25",
+    "mypy==2.4.1",
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "ruff==0.17.6",
+    "typos==1.52.2",
+    "zizmor==1.33.1; python_version >= '3.11'",
+]
+
+# poc/ is not checked by ruff and mypy. Its code moves into the package in
+# milestone M1.
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+extend-exclude = ["poc"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "COM812", # conflicts with the formatter
+    "CPY001", # no copyright header per file; LICENSE and NOTICE cover the project
+    "D203",   # one-blank-line-before-class conflicts with D211
+    "D213",   # multi-line-summary-second-line conflicts with D212
+]
+
+[tool.ruff.lint.per-file-ignores]
+# pytest uses assert, the test folder is not a package, and expected values are
+# clearer as plain numbers.
+"tests/**" = ["S101", "INP001", "PLR2004"]
+
+[tool.mypy]
+strict = true
+python_version = "3.10"
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config", "-ra", "--cov"]
+filterwarnings = ["error"]
+xfail_strict = true
+
+[tool.coverage.run]
+source = ["leakmeter"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 95
+show_missing = true
+
+[tool.typos.files]
+extend-exclude = ["LICENSE", "uv.lock"]
+
+[tool.typos.default.extend-words]
+lits = "lits" # literals in a logic formula
