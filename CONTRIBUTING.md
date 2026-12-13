@@ -21,6 +21,8 @@ uv run pytest
 
 The first command checks formatting, lint, types, spelling and workflows. The second runs the tests and fails if they cover less than 95% of the package. `uv run ruff format` fixes the formatting.
 
+Some tests need the real engines, so `uv run pytest` leaves them out. To run them on Linux x86-64 or WSL, set `LEAKMETER_CBMC`, `LEAKMETER_GANAK` and `LEAKMETER_APPROXMC` to the programs that `poc/setup_engines.sh` puts in `.tools/`, then run `uv run pytest -m engines --no-cov`.
+
 If you change `poc/`, also run it on Linux x86-64 or WSL. It must end with `ALL PASSED`. [poc/README.md](poc/README.md) lists what you need.
 
 ```bash
