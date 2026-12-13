@@ -76,7 +76,8 @@ files = ["src", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = ["--strict-markers", "--strict-config", "-ra", "--cov"]
+addopts = ["--strict-markers", "--strict-config", "-ra", "--cov", "-m", "not engines"]
+markers = ["engines: needs the real CBMC, Ganak and ApproxMC"]
 filterwarnings = ["error"]
 xfail_strict = true
 

@@ -87,6 +87,17 @@ jobs:
           persist-credentials: false
       - name: Download the engines
         run: bash poc/setup_engines.sh
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Run the tests that need the real engines
+        run: |
+          export LEAKMETER_CBMC="$PWD/.tools/cbmc/usr/bin/cbmc"
+          export LEAKMETER_GANAK="$PWD/.tools/ganak/ganak"
+          export LEAKMETER_APPROXMC="$PWD/.tools/approxmc/approxmc"
+          uv run --locked pytest -m engines --no-cov
       - name: Run the proof of concept
         run: python3 -u poc/leakmeter_poc.py
 

@@ -1,6 +1,6 @@
 # leakmeter v0.1 design
 
-Status: proposed. Date: 13 Dec 2026.
+Status: accepted on 13 Dec 2026.
 
 ## 1. What it does
 
@@ -148,8 +148,13 @@ leakmeter looks for engines in this order:
 3. copies it downloaded earlier, with the user's agreement
 4. the Docker image
 
+Only the exact versions leakmeter was tested with are accepted. Ganak and ApproxMC print the commit
+they were built from instead of a version, so they are recognised by the commit of their release.
+An unusable engine on the system path is skipped. An unusable path set by the user is an error.
+
 Downloads come from each project's GitHub releases. The version and SHA-256 are fixed in our code.
-Plugin copies are kept in `${CLAUDE_PLUGIN_DATA}`, which survives plugin updates.
+They are kept in `LEAKMETER_HOME`, or in `~/.local/share/leakmeter` if that is not set. The plugin
+sets `LEAKMETER_HOME` to `${CLAUDE_PLUGIN_DATA}`, which survives plugin updates.
 
 | System | v0.1 plan |
 |---|---|
