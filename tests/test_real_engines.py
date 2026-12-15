@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from leakmeter.engines import ENGINES, find, run
+from leakmeter.engines import ENGINES, EngineFailedError, find, run
+from leakmeter.harness import build, load
 
 pytestmark = pytest.mark.engines
 
@@ -32,3 +33,57 @@ def test_real_cbmc_proves_and_refutes(tmp_path: Path) -> None:
     assert run([find("cbmc"), program], timeout=60, ok=(0, 10)).returncode == 0
     program.write_text('int main(void) { int x; __CPROVER_assert(x != 7, "never 7"); }\n')
     assert run([find("cbmc"), program], timeout=60, ok=(0, 10)).returncode == 10
+
+
+@pytest.mark.parametrize(
+    "folder",
+    ["plain", "a b", "it's", 'a "b"', "a\\new", "end\\", "a$HOME;b", "ü#%", "a\nb", "a??/b"],
+)
+def test_real_programs(tmp_path: Path, folder: str) -> None:
+    """CBMC and gcc accept the programs, whatever the user's folder is called."""
+    harness = tmp_path / folder / ".leakmeter" / "low.c"
+    harness.parent.mkdir(parents=True)
+    source = harness.parent.parent / "low.h"
+    source.write_text("static unsigned char low(unsigned char x) { return x & LM_PUB; }\n")
+    harness.write_text(
+        '#include "../low.h"\n'
+        "typedef unsigned char lm_secret_t;\n"
+        "#define LM_OBS_BYTES 2\n"
+        "int lm_valid(const lm_secret_t *s) { return *s < 100; }\n"
+        "void lm_observe(const lm_secret_t *s, unsigned char *o) { o[0] = low(*s); o[1] = 7; }\n"
+    )
+    out = tmp_path / "out"
+    out.mkdir()
+    programs = build(load(harness), out)
+
+    cbmc: list[str | Path] = [find("cbmc"), "-DLM_PUB=3", "--unwind", "2"]
+    run([*cbmc, "--unwinding-assertions", programs.safety], timeout=60)
+    run([*cbmc, "--no-standard-checks", programs.same_output], timeout=60)
+    formula = out / "count.cnf"
+    write: list[str | Path] = ["--no-standard-checks", "--dimacs", "--outfile", formula]
+    run([*cbmc, *write, programs.count], timeout=60, ok=(0, 10))
+    for i in range(2):
+        assert f"c main::1::lm_o{i}!0@1#" in formula.read_text()
+
+    program = out / "test"
+    flags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-DLM_PUB=3"]
+    run(["gcc", *flags, programs.test, "-o", program], timeout=60)
+    assert run([program], timeout=60).stdout.split() == [f"{i % 4:02x}07" for i in range(100)]
+
+
+def test_real_compiler_sees_another_size(tmp_path: Path) -> None:
+    """If an included file changes LM_OBS_BYTES, the programs don't compile."""
+    (tmp_path / "other.h").write_text("#undef LM_OBS_BYTES\n#define LM_OBS_BYTES 3\n")
+    harness = tmp_path / "harness.c"
+    harness.write_text(
+        "typedef unsigned char lm_secret_t;\n"
+        "#define LM_OBS_BYTES 1\n"
+        '#include "other.h"\n'
+        "int lm_valid(const lm_secret_t *s) { return *s < 9; }\n"
+        "void lm_observe(const lm_secret_t *s, unsigned char *o) { o[0] = o[1] = o[2] = *s; }\n"
+    )
+    out = tmp_path / "out"
+    out.mkdir()
+    programs = build(load(harness), out)
+    with pytest.raises(EngineFailedError, match="LM_OBS_BYTES is not 1 here"):
+        run([find("cbmc"), programs.safety], timeout=60)
