@@ -37,8 +37,6 @@ class Engine:
     version: str
     marker: str
     """The start of a line that only this version prints for --version."""
-    file: str
-    """Where the program is inside its own download folder."""
 
     @property
     def variable(self) -> str:
@@ -48,7 +46,7 @@ class Engine:
     @property
     def download(self) -> Path:
         """Where leakmeter keeps its own copy."""
-        return home() / "engines" / f"{self.name}-{self.version}" / self.file
+        return home() / "engines" / f"{self.name}-{self.version}" / self.name
 
 
 # Ganak and ApproxMC print the commit they were built from, not a version. These
@@ -56,19 +54,9 @@ class Engine:
 ENGINES: Mapping[str, Engine] = {
     engine.name: engine
     for engine in (
-        Engine("cbmc", "6.11.0", "6.11.0 (cbmc-6.11.0)", "usr/bin/cbmc"),
-        Engine(
-            "ganak",
-            "2.10.1",
-            "c o Ganak SHA1: 52dee44282b25a52a740639cab8c0f48c8acc5ca",
-            "ganak",
-        ),
-        Engine(
-            "approxmc",
-            "4.4.2",
-            "c o ApproxMC SHA1: f49ca91950128397c55104219449f6b8454b1a6e",
-            "approxmc",
-        ),
+        Engine("cbmc", "6.11.0", "6.11.0 (cbmc-6.11.0)"),
+        Engine("ganak", "2.10.1", "c o Ganak SHA1: 52dee44282b25a52a740639cab8c0f48c8acc5ca"),
+        Engine("approxmc", "4.4.2", "c o ApproxMC SHA1: f49ca91950128397c55104219449f6b8454b1a6e"),
     )
 }
 
@@ -90,8 +78,8 @@ def find(name: str) -> Path:
     """
     engine = ENGINES[name]
     if chosen := os.environ.get(engine.variable):
-        if problem := _problem(engine, Path(chosen)):
-            message = f"{engine.variable} is set, but {chosen} {problem}"
+        if reason := problem(engine, Path(chosen)):
+            message = f"{engine.variable} is set, but {chosen} {reason}"
             raise EngineNotFoundError(message)
         return Path(chosen).absolute()
 
@@ -102,15 +90,15 @@ def find(name: str) -> Path:
     else:
         reasons.append("it is not on the system path")
     for path in candidates:
-        problem = _problem(engine, path)
-        if problem is None:
+        reason = problem(engine, path)
+        if reason is None:
             return path.absolute()
-        reasons.append(f"{path} {problem}")
+        reasons.append(f"{path} {reason}")
     message = f"{name} {engine.version} was not found: {'; '.join(reasons)}"
     raise EngineNotFoundError(message)
 
 
-def _problem(engine: Engine, path: Path) -> str | None:
+def problem(engine: Engine, path: Path) -> str | None:
     """Say why a program can't be used, or return None if it can."""
     if not path.is_file():
         return "does not exist"

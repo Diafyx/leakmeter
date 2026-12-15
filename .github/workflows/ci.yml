@@ -92,12 +92,10 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
           cache-dependency-glob: uv.lock
+      - name: Download the engines the way a user does
+        run: uv run --locked leakmeter setup --yes
       - name: Run the tests that need the real engines
-        run: |
-          export LEAKMETER_CBMC="$PWD/.tools/cbmc/usr/bin/cbmc"
-          export LEAKMETER_GANAK="$PWD/.tools/ganak/ganak"
-          export LEAKMETER_APPROXMC="$PWD/.tools/approxmc/approxmc"
-          uv run --locked pytest -m engines --no-cov
+        run: uv run --locked pytest -m engines --no-cov
       - name: Run the proof of concept
         run: python3 -u poc/leakmeter_poc.py
 

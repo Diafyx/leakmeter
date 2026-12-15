@@ -62,12 +62,18 @@ ignore = [
     "CPY001", # no copyright header per file; LICENSE and NOTICE cover the project
     "D203",   # one-blank-line-before-class conflicts with D211
     "D213",   # multi-line-summary-second-line conflicts with D212
+    "PERF203", # a try block in a loop costs nothing next to starting an engine
 ]
+
+[tool.ruff.lint.isort]
+known-local-folder = ["fakes"]
 
 [tool.ruff.lint.per-file-ignores]
 # pytest uses assert, the test folder is not a package, and expected values are
 # clearer as plain numbers.
 "tests/**" = ["S101", "INP001", "PLR2004"]
+# Printing is what a command does.
+"src/leakmeter/cli.py" = ["T201"]
 
 [tool.mypy]
 strict = true
