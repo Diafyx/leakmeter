@@ -153,12 +153,13 @@ they were built from instead of a version, so they are recognised by the commit 
 An unusable engine on the system path is skipped. An unusable path set by the user is an error.
 
 Downloads come from each project's GitHub releases. The version and SHA-256 are fixed in our code.
+Only the one program leakmeter needs is taken out of each file, and it is kept only if it runs.
 They are kept in `LEAKMETER_HOME`, or in `~/.local/share/leakmeter` if that is not set. The plugin
 sets `LEAKMETER_HOME` to `${CLAUDE_PLUGIN_DATA}`, which survives plugin updates.
 
 | System | v0.1 plan |
 |---|---|
-| Linux x86-64 | native, tested in CI |
+| Linux x86-64 | native, tested in CI. CBMC needs glibc 2.38 or newer, for example Ubuntu 24.04 |
 | Windows | through WSL or Docker |
 | macOS | Docker. CBMC's GitHub release has no macOS file, so native needs more work |
 

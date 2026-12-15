@@ -11,47 +11,9 @@ import pytest
 from leakmeter import engines
 from leakmeter.engines import ENGINES, find, run
 
-GOOD = {name: f"first line\n{engine.marker} more\n" for name, engine in ENGINES.items()}
+from fakes import GOOD, add, on_path
 
-
-@pytest.fixture(autouse=True)
-def clean(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Hide real engines, so each test sees only its own fake ones."""
-    for engine in ENGINES.values():
-        monkeypatch.delenv(engine.variable, raising=False)
-    monkeypatch.setenv("PATH", str(tmp_path / "path"))
-    monkeypatch.setenv("PATHEXT", ".EXE")
-    monkeypatch.setenv("LEAKMETER_HOME", str(tmp_path / "home"))
-
-
-@pytest.fixture
-def fake(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make "running" a file return its text, so fakes work on every system."""
-
-    def read(command: list[Path | str], *, timeout: float) -> object:
-        program, argument = command
-        assert timeout == engines.VERSION_TIMEOUT
-        assert argument == "--version"
-        text = Path(program).read_text(encoding="utf-8")
-        if text == "broken":
-            message = "exit code 1"
-            raise engines.EngineFailedError(message)
-        return subprocess.CompletedProcess([], 0, text, "")
-
-    monkeypatch.setattr(engines, "run", read)
-
-
-def add(path: Path, text: str) -> Path:
-    """Create a fake engine that prints a text."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    path.chmod(0o755)
-    return path
-
-
-def on_path(tmp_path: Path, name: str) -> Path:
-    """Return where a fake on the system path goes."""
-    return tmp_path / "path" / (f"{name}.EXE" if sys.platform == "win32" else name)
+pytestmark = pytest.mark.usefixtures("clean")
 
 
 @pytest.mark.usefixtures("fake")
