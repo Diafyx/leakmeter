@@ -47,7 +47,9 @@ Not tested yet: adding loop counters automatically, the MCP server, the Docker i
    - no memory errors or other undefined behaviour that it checks for
    - every loop finishes within the bound
    - every called function has source code
+   - the function returns for every valid secret
    - the same secret always gives the same output
+   - at least one secret is valid
 4. **CBMC writes the function as a logic formula.** leakmeter marks the formula variables that
    hold the observables.
 5. **Ganak counts the outcomes exactly.** If it runs out of time, ApproxMC gives an estimate.
@@ -59,6 +61,23 @@ If a check in step 3 fails, leakmeter gives no number. It says what failed and w
 
 Step 3 must keep CBMC's standard checks on. With them off, CBMC accepts a call to a function it
 has no source for, and a leak through that function is missed. `poc/cases/traps.c` covers this.
+
+CBMC leaves some behaviour out without a warning. A count could then be too low, so leakmeter
+checks for each of these itself and refuses the function:
+
+| Left out by CBMC | What leakmeter does |
+|---|---|
+| secrets that make the code call `exit`, `_Exit`, `abort`, `pthread_exit` or `thrd_exit` | CBMC must prove that the call can't happen |
+| secrets that lead to an endless loop such as `while (1);` | it counts as going past the loop bound |
+| secrets skipped by `__CPROVER_assume` in the user's code | CBMC must prove that it skips none |
+| assembly code | refused if the function can reach it. Empty assembly, which only holds back the compiler, is fine |
+
+For the "same secret, same output" proof, the function runs twice on one secret. All global and
+static variables are set again before the second run. So the proof also fails if the output
+depends on a variable with no definition, or on a random number that the first run stored.
+
+The count is for the first call after the program starts, and it assumes that memory never runs
+out. The safety proof does cover the case where `malloc` fails.
 
 ## 5. The harness
 
@@ -98,7 +117,11 @@ could still turn constant-time source into code that is not constant-time.
   loop bound. It trusts CBMC, Ganak and the harness.
 - An estimate always shows its range and confidence. leakmeter aims for 99% confidence over the
   whole report, so with k attacker inputs each estimate uses a delta of 0.01 / k.
+- If the "same secret, same output" proof ran out of time, something else may cause some of the
+  outcomes. The secret alone may then cause fewer, so the range starts at 1.
 - If any attacker input is refused, the whole measurement is refused.
+- If an engine gives an incomplete answer, or both counters run out of time, that is an error.
+  There is no number.
 
 ## 7. The parts
 
