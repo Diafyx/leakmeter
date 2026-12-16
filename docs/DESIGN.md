@@ -71,6 +71,13 @@ A harness includes the user's source file, so it can also reach `static` functio
 | `lm_valid(const lm_secret_t *)` | which secret values are possible |
 | `lm_observe(const lm_secret_t *, uint8_t *obs)` | runs the function and fills in what the attacker sees |
 
+All four must be in the harness file itself, so leakmeter can say at once what is missing.
+`LM_OBS_BYTES` must be a plain number from 1 to 1024, because the count needs one variable for each
+byte. The secret can't be an array type, but it can be a struct that holds an array.
+
+The harness can be in a folder with any name. Its own file name can't contain `"`, `??` or a line
+break, because C can't include such a file.
+
 Harnesses live in the user's repo under `.leakmeter/`, so they can be reviewed like other code.
 `.leakmeter/leakmeter.toml` lists each target: harness, loop bound, attacker inputs, optional limit.
 
