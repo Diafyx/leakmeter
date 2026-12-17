@@ -6,7 +6,7 @@ import pytest
 
 from leakmeter.engines import ENGINES, EngineFailedError, EngineTimeoutError, find, run
 from leakmeter.harness import build, load
-from leakmeter.measure import RefusedError, Result, measure
+from leakmeter.measure import RefusedError, Result, Trial, measure
 
 pytestmark = pytest.mark.engines
 
@@ -68,8 +68,8 @@ def test_real_programs(tmp_path: Path, folder: str) -> None:
 
     program = out / "test"
     flags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-DLM_PUB=3"]
-    run(["gcc", *flags, programs.test, "-o", program], timeout=60)
-    assert run([program], timeout=60).stdout.split() == [f"{i % 4:02x}07" for i in range(100)]
+    run(["gcc", *flags, programs.test, programs.driver, "-o", program], timeout=60)
+    assert run([program, out], timeout=60).stdout.split() == [f"{i % 4:02x}07" for i in range(100)]
 
 
 def test_real_compiler_sees_another_size(tmp_path: Path) -> None:
@@ -90,7 +90,20 @@ def test_real_compiler_sees_another_size(tmp_path: Path) -> None:
         run([find("cbmc"), programs.safety], timeout=60)
 
 
-def real_measure(tmp_path: Path, body: str, *, valid: str = "1", before: str = "") -> Result:
+# REAL(a, b) is a for CBMC and b in the real program. A bug in CBMC's view of the
+# code would look like this.
+REAL = """
+#ifdef __CPROVER__
+#define REAL(a, b) (a)
+#else
+#define REAL(a, b) (b)
+#endif
+"""
+
+
+def real_measure(
+    tmp_path: Path, body: str, *, valid: str = "1", before: str = "", timeout: float = 60
+) -> Result:
     """Measure a function with a one-byte secret s and a one-byte output."""
     path = tmp_path / "harness.c"
     path.write_text(
@@ -102,7 +115,7 @@ def real_measure(tmp_path: Path, body: str, *, valid: str = "1", before: str = "
         "void lm_observe(const lm_secret_t *p, unsigned char *o) {\n"
         f"unsigned s = *p; {body} }}\n"
     )
-    return measure(load(path), unwind=10)
+    return measure(load(path), unwind=10, timeout=timeout, allow_run=True)
 
 
 @pytest.mark.parametrize(
@@ -122,6 +135,7 @@ def test_real_measure(tmp_path: Path, body: str, before: str, outcomes: int) -> 
     """Known answers come out exact and proven."""
     result = real_measure(tmp_path, body, before=before)
     assert (result.outcomes, result.label) == (outcomes, "proven")
+    assert result.trial == Trial(secrets=256, outcomes=outcomes)
 
 
 @pytest.mark.parametrize(
@@ -156,6 +170,85 @@ def test_real_no_valid_secret(tmp_path: Path, valid: str) -> None:
     """A harness that accepts no secret is refused."""
     with pytest.raises(RefusedError, match="lm_valid accepts no secret"):
         real_measure(tmp_path, "o[0] = s;", valid=valid)
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        ("o[0] = REAL(s & 1, s & 3);", "count 2 outcomes, .* all 256 secrets gives 4"),
+        ("if (s == 42) REAL(0, (abort(), 0)); o[0] = 0;", r"with the secret 2a \(hex\)"),
+        ("if (s == 42) REAL(0, (exit(0), 0)); o[0] = 0;", r"with the secret 2a \(hex\)"),
+        ("if (s == 42) REAL(o, (unsigned char *)8)[0] = 0; o[0] = 0;", r"secret 2a \(hex\)"),
+    ],
+)
+def test_real_trial_refuses(tmp_path: Path, body: str, reason: str) -> None:
+    """Running the code finds what CBMC does not see."""
+    with pytest.raises(RefusedError, match=reason):
+        real_measure(tmp_path, body, before=REAL)
+
+
+@pytest.mark.parametrize("body", ["for (;;) {}", 'for (;;) puts("too much text");'])
+def test_real_trial_never_ends(tmp_path: Path, body: str) -> None:
+    """A program that never ends is stopped, also if it prints all the time."""
+    result = real_measure(
+        tmp_path, f"REAL(0, ({{ {body} 0; }})); o[0] = 0;", before=REAL, timeout=5
+    )
+    assert result.trial == Trial(skipped="it took longer than 5 s")
+
+
+def test_real_trial_limits(tmp_path: Path) -> None:
+    """The code gets 1 GiB of memory, no way to fill the disk, and no environment."""
+    checks = """
+    static int limited(void) {
+      int blocks = 0;
+      while (blocks < 2000 && malloc(1 << 20)) blocks++;
+      FILE *file = fopen("lm_big", "w");
+      int full = !file || fputs("text", file) < 0 || fclose(file);
+      return blocks < 1024 && full && !getenv("PATH");
+    }
+    """
+    before = f"{REAL}\n#ifndef __CPROVER__\n{checks}\n#endif"
+    result = real_measure(tmp_path, "o[0] = REAL(1, limited() ? 1 : s);", before=before)
+    assert result.trial == Trial(secrets=256, outcomes=1)
+    assert not Path("lm_big").exists()
+
+
+@pytest.mark.parametrize(
+    ("secret", "trial"),
+    [
+        ("unsigned short", Trial(secrets=65536, outcomes=200)),
+        ("struct { unsigned char low, high; }", Trial(secrets=65536, outcomes=200)),
+        ("unsigned int", Trial(skipped="the secret is larger than 16 bits")),
+    ],
+)
+def test_real_secret_sizes(tmp_path: Path, secret: str, trial: Trial) -> None:
+    """Every secret of two bytes is tried, and larger ones are not."""
+    path = tmp_path / "harness.c"
+    path.write_text(
+        f"typedef {secret} lm_secret_t;\n"
+        "#define LM_OBS_BYTES 1\n"
+        "int lm_valid(const lm_secret_t *s) { return 1; }\n"
+        "void lm_observe(const lm_secret_t *s, unsigned char *o) {\n"
+        "  const unsigned char *b = (const unsigned char *)s;\n"
+        "  o[0] = (b[0] ^ b[1]) % 200;\n}\n"
+    )
+    result = measure(load(path), unwind=2, timeout=120, allow_run=True)
+    assert (result.outcomes, result.label, result.trial) == (200, "proven", trial)
+
+
+def test_real_bool_in_the_secret(tmp_path: Path) -> None:
+    """CBMC alone counts 256 outcomes here. The right answer is 6."""
+    path = tmp_path / "harness.c"
+    path.write_text(
+        "struct user { _Bool admin[1]; unsigned char pin; };\n"
+        "typedef struct { struct user user; } lm_secret_t;\n"
+        "#define LM_OBS_BYTES 1\n"
+        "int lm_valid(const lm_secret_t *s) { return s->user.pin < 3; }\n"
+        "void lm_observe(const lm_secret_t *s, unsigned char *o) {\n"
+        "  o[0] = s->user.admin[0] * 10 + s->user.pin;\n}\n"
+    )
+    with pytest.raises(RefusedError, match="has a _Bool in it"):
+        measure(load(path), unwind=2)
 
 
 def test_real_code_that_does_not_compile(tmp_path: Path) -> None:

@@ -54,7 +54,8 @@ Not tested yet: adding loop counters automatically, the MCP server, the Docker i
    hold the observables.
 5. **Ganak counts the outcomes exactly.** If it runs out of time, ApproxMC gives an estimate.
 6. **A compiled test program checks the result** by trying every secret, when the secret is 16
-   bits or smaller. It runs only after the user agrees (section 8).
+   bits or smaller. It runs only after the user agrees (section 8). Each secret runs in a new
+   process. If the program crashes, or its count doesn't fit the result, leakmeter refuses.
 7. **leakmeter writes the report.**
 
 If a check in step 3 fails, leakmeter gives no number. It says what failed and what to fix.
@@ -93,6 +94,9 @@ A harness includes the user's source file, so it can also reach `static` functio
 All four must be in the harness file itself, so leakmeter can say at once what is missing.
 `LM_OBS_BYTES` must be a plain number from 1 to 1024, because the count needs one variable for each
 byte. The secret can't be an array type, but it can be a struct that holds an array.
+
+The secret can't contain a `_Bool`, because CBMC also tries the values 2 to 255 for it and counts
+too much. Use `unsigned char` and accept only 0 and 1 in `lm_valid`.
 
 The harness can be in a folder with any name. Its own file name can't contain `"`, `??` or a line
 break, because C can't include such a file.
@@ -199,8 +203,11 @@ sets `LEAKMETER_HOME` to `${CLAUDE_PLUGIN_DATA}`, which survives plugin updates.
   Claude can't approve it on the user's behalf. It asks once per function, and again if the
   harness changes. If the client can't show the prompt, the test run is skipped and the report
   says so.
-- **Limits.** The test program gets limits on time, memory and output size. This is not a full
-  sandbox. The Docker route runs with no network.
+- **Limits.** The test program is stopped when its time is up. Each process gets 1 GiB of memory,
+  can't write data to files, and sees no environment variables. What it prints is thrown away.
+  This is not a full sandbox. The Docker route runs with no network.
+- **When the test run says nothing.** If the user doesn't agree, the secret is larger than 16 bits
+  or the time is up, the result stays and says why the code was not checked this way.
 - **Made-up secrets only.** leakmeter never reads real credentials.
 - **No shell strings.** Engines start with argument lists, so odd file names can't run commands.
 - **Nothing is sent out** by leakmeter, apart from engine downloads the user agreed to.

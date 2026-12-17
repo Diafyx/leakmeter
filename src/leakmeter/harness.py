@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 MAX_OBS_BYTES = 1024
+# How much memory the user's code gets when it runs.
+MAX_MEMORY = 2**30
 
 # What a harness must define, how to recognise it, and an example for the error.
 _CONTRACT = (
@@ -64,9 +66,14 @@ class Programs:
     """For CBMC: writes the formula. Variable lm_o<i> holds byte i of the output."""
 
     test: Path
-    """To compile and run: prints the output of every secret, one per line.
+    """The user's code, to compile together with the driver."""
 
-    It ends with exit code 3 if the secret is larger than 2 bytes.
+    driver: Path
+    """Prints the output of every valid secret, one per line.
+
+    Each secret runs in a new process, so nothing is left over from the one
+    before. The program ends with exit code 3 if the secret is larger than 2
+    bytes, 4 if the code stops on a secret, and 5 if it can't start a process.
     """
 
 
@@ -110,11 +117,13 @@ def build(harness: Harness, folder: Path) -> Programs:
         same_output=folder / "lm_same_output.c",
         count=folder / "lm_count.c",
         test=folder / "lm_test.c",
+        driver=folder / "lm_driver.c",
     )
     _write(programs.safety, _CHECK_ASSUMPTIONS + start + _MUST_RETURN + _for_cbmc(_SAFETY))
     _write(programs.same_output, start + _for_cbmc(_same_output(harness.obs_bytes)))
     _write(programs.count, start + _for_cbmc(_count(harness.obs_bytes)))
     _write(programs.test, start + _TEST)
+    _write(programs.driver, _DRIVER)
     return programs
 
 
@@ -241,24 +250,82 @@ def _count(obs_bytes: int) -> str:
     return f'{_SAFETY}{copies}  __CPROVER_assert(0, "end reached");\n'
 
 
-_TEST = r"""#include <stdint.h>
-#include <stdio.h>
-#include <string.h>
-int main(void) {
-  enum { LM_SIZE = sizeof(lm_secret_t) };
-  if (LM_SIZE > 2) return 3;
-  for (uint32_t lm_v = 0; lm_v < (LM_SIZE == 1 ? 256u : 65536u); lm_v++) {
-    uint8_t lm_raw[LM_SIZE] = {0};
-    lm_raw[0] = (uint8_t)lm_v;
-    lm_raw[LM_SIZE - 1] |= (uint8_t)(lm_v >> 8);
-    lm_secret_t lm_s;
-    memcpy(&lm_s, lm_raw, sizeof lm_s);
-    if (!lm_valid(&lm_s)) continue;
-    uint8_t lm_out[LM_OBS_BYTES];
-    lm_observe(&lm_s, lm_out);
-    for (unsigned lm_i = 0; lm_i < sizeof lm_out; lm_i++) printf("%02x", lm_out[lm_i]);
-    putchar('\n');
-  }
-  return 0;
+# The user's code and the driver are separate files, so their names can't clash.
+_TEST = """\
+unsigned long lm_secret_bytes(void) { return sizeof(lm_secret_t); }
+unsigned long lm_obs_bytes(void) { return LM_OBS_BYTES; }
+int lm_run(const unsigned char *lm_raw, unsigned char *lm_out) {
+  lm_secret_t lm_s;
+  unsigned char *lm_to = (unsigned char *)&lm_s;
+  for (unsigned long lm_i = 0; lm_i < sizeof lm_s; lm_i++) lm_to[lm_i] = lm_raw[lm_i];
+  if (!lm_valid(&lm_s)) return 0;
+  lm_observe(&lm_s, lm_out);
+  return 1;
 }
 """
+
+_DRIVER = r"""#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+unsigned long lm_secret_bytes(void);
+unsigned long lm_obs_bytes(void);
+int lm_run(const unsigned char *raw, unsigned char *out);
+extern char **environ;
+
+static int limit(int what, rlim_t most) {
+  struct rlimit value = {most, most};
+  return setrlimit(what, &value);
+}
+
+/* Runs the user's code on one secret. What it prints is thrown away. */
+static void child(int result, const unsigned char *raw) {
+  static char *nothing[1];
+  static unsigned char out[1 + MAX_OBS_BYTES];
+  int null = open("/dev/null", O_RDWR);
+  if (null < 0 || dup2(null, 0) < 0 || dup2(null, 1) < 0 || dup2(null, 2) < 0) _exit(1);
+  environ = nothing;
+  signal(SIGXFSZ, SIG_IGN);
+  out[0] = (unsigned char)lm_run(raw, out + 1);
+  size_t size = 1 + lm_obs_bytes();
+  _exit(write(result, out, size) == (ssize_t)size ? 0 : 1);
+}
+
+int main(int count, char **arguments) {
+  static unsigned char out[1 + MAX_OBS_BYTES];
+  size_t size = 1 + lm_obs_bytes();
+  if (lm_secret_bytes() > 2) return 3;
+  /* Files with a relative name belong in the temporary folder. */
+  if (count != 2 || chdir(arguments[1])) return 5;
+  if (limit(RLIMIT_AS, MAX_MEMORY) || limit(RLIMIT_FSIZE, 0) || limit(RLIMIT_CORE, 0)) return 5;
+  for (unsigned v = 0; v < (lm_secret_bytes() == 1 ? 256u : 65536u); v++) {
+    unsigned char raw[2] = {(unsigned char)v, (unsigned char)(v >> 8)};
+    int ends[2], status;
+    if (pipe(ends)) return 5;
+    pid_t id = fork();
+    if (id < 0) return 5;
+    if (id == 0) {
+      close(ends[0]);
+      child(ends[1], raw);
+    }
+    close(ends[1]);
+    size_t have = 0;
+    ssize_t n;
+    while (have < size && (n = read(ends[0], out + have, size - have)) > 0) have += (size_t)n;
+    close(ends[0]);
+    if (waitpid(id, &status, 0) != id) return 5;
+    if (status != 0 || have != size) {
+      printf("stopped %02x", raw[0]);
+      if (lm_secret_bytes() == 2) printf(" %02x", raw[1]);
+      putchar('\n');
+      return fflush(stdout) ? 5 : 4;
+    }
+    if (!out[0]) continue;
+    for (size_t i = 1; i < size; i++) printf("%02x", out[i]);
+    putchar('\n');
+  }
+  return fflush(stdout) ? 5 : 0;
+}
+""".replace("MAX_OBS_BYTES", str(MAX_OBS_BYTES)).replace("MAX_MEMORY", f"{MAX_MEMORY}UL")
