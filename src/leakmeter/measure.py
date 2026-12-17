@@ -2,7 +2,8 @@
 
 CBMC first proves that a count will be valid. Then it writes the function as a
 logic formula, and Ganak counts the outputs in it. ApproxMC gives an estimate if
-Ganak runs out of time. This module never runs the user's code.
+Ganak runs out of time. If the user agreed, the real code also runs once for
+every secret, to check the count in a second way.
 """
 
 import json
@@ -24,7 +25,7 @@ from leakmeter.engines import (
     find,
     run,
 )
-from leakmeter.harness import Harness
+from leakmeter.harness import Harness, Programs
 
 # ApproxMC's answer is at most 1 + EPSILON times too high or too low, except
 # with a chance of DELTA.
@@ -38,6 +39,8 @@ _HOLDS, _FAILS = 0, 10
 # Both counters use these exit codes when they finish.
 _COUNTED = (0, 10, 20)
 _BYTE = 8
+# The test program's exit codes, next to 0.
+_TOO_LARGE, _STOPPED = 3, 4
 
 
 class RefusedError(Exception):
@@ -46,6 +49,23 @@ class RefusedError(Exception):
 
 class EngineAnswerError(EngineError):
     """An engine finished, but its answer is incomplete or makes no sense."""
+
+
+@dataclass(frozen=True)
+class Trial:
+    """What happened when the real code ran for every secret."""
+
+    secrets: int = 0
+    """How many secrets were tried."""
+
+    outcomes: int = 0
+    """How many different outputs they gave. It always fits the result."""
+
+    skipped: str = ""
+    """Why there is no answer. Empty if every secret was tried."""
+
+
+NOT_ALLOWED = Trial(skipped="nobody agreed to run the code")
 
 
 @dataclass(frozen=True)
@@ -68,6 +88,9 @@ class Result:
     outcomes, so the secret alone may cause fewer, down to 1.
     """
 
+    trial: Trial = NOT_ALLOWED
+    """The check that runs the real code."""
+
     @property
     def label(self) -> str:
         """Return "proven" or "estimated"."""
@@ -89,12 +112,21 @@ class _Formula:
 
 
 def measure(
-    target: Harness, *, unwind: int, defines: Sequence[str] = (), timeout: float = 60.0
+    target: Harness,
+    *,
+    unwind: int,
+    defines: Sequence[str] = (),
+    timeout: float = 60.0,
+    allow_run: bool = False,
 ) -> Result:
     """Count the outputs of a harness.
 
     unwind is CBMC's loop bound, defines are macros such as "SIZE=4", and timeout
     is the time limit in seconds for each engine run.
+
+    allow_run means that the user agreed to run this code on their computer. Only
+    then is it compiled and run, for every secret of 16 bits or fewer. This has
+    limits on time, memory and files, but it is not a sandbox.
 
     Raises RefusedError if a check fails, and EngineError if an engine can't
     give a full answer. There is never a number in those cases.
@@ -106,10 +138,11 @@ def measure(
     with tempfile.TemporaryDirectory(prefix="leakmeter-") as name:
         folder = Path(name)
         programs = harness.build(target, folder)
-        options = [*(f"-D{define}" for define in defines), "--unwind", str(unwind)]
-        cbmc = _Cbmc((program, *options), folder, unwind, timeout)
+        macros = [f"-D{define}" for define in defines]
+        cbmc = _Cbmc((program, *macros, "--unwind", str(unwind)), folder, unwind, timeout)
 
         cbmc.refuse_assembly(programs.safety)
+        cbmc.refuse_bool(programs.safety)
         cbmc.prove(programs.safety, "--unwinding-assertions", "--no-self-loops-to-assumptions")
         if not cbmc.failures(programs.count, "--no-standard-checks"):
             message = "lm_valid accepts no secret, so there is nothing to measure"
@@ -130,7 +163,16 @@ def measure(
             high = min(math.floor(estimate * (1 + EPSILON)), formula.most)
             count = min(estimate, high)
             confidence, exact = 1 - DELTA, False
-    return Result(count, low if same_output else 1, high, confidence, exact, same_output)
+        low = low if same_output else 1
+        trial = _try_all(programs, macros, timeout) if allow_run else NOT_ALLOWED
+    if not trial.skipped and not low <= trial.outcomes <= high:
+        counted = str(count) if low == high else f"{low} to {high}"
+        message = (
+            f"the engines count {counted} outcomes, but running the code for all "
+            f"{trial.secrets} secrets gives {trial.outcomes}. One of them is wrong"
+        )
+        raise RefusedError(message)
+    return Result(count, low, high, confidence, exact, same_output, trial)
 
 
 @dataclass(frozen=True)
@@ -166,6 +208,44 @@ class _Cbmc:
                 f"{name}() uses assembly code, which CBMC skips" for name in sorted(found)
             )
             raise RefusedError(message)
+
+    def refuse_bool(self, program: Path) -> None:
+        """Refuse a secret with a _Bool in it.
+
+        CBMC also tries the values 2 to 255 for it. No real _Bool holds those, so
+        the count would be too high.
+        """
+        listing = self._run(program, "--show-symbol-table", "--json-ui").stdout
+        try:
+            # Only a few entries are read, as the user's code can be nested too
+            # deeply for the JSON reader.
+            entries = {
+                json.loads(name): entry
+                for name, entry in re.findall(
+                    r'^ {6}("[^\n]*"): (\{\n.*?^ {6}\})', listing, re.MULTILINE | re.DOTALL
+                )
+            }
+            names = ["main::1::lm_s"]
+            for name in names:  # grows while it runs
+                types = [json.loads(entries[name])["type"]]
+                for kind in types:  # this one too
+                    if kind["id"] == "c_bool":
+                        message = (
+                            "the secret has a _Bool in it. CBMC also tries values that a _Bool "
+                            "can't hold. Use unsigned char, and accept only 0 and 1 in lm_valid"
+                        )
+                        raise RefusedError(message)
+                    parts = kind.get("namedSub", {})
+                    tag = parts.get("identifier", {}).get("id")
+                    if tag is not None and tag not in names:
+                        names.append(tag)
+                    if kind["id"] != "pointer":
+                        types += kind.get("sub", ())
+                    fields = parts.get("components", {}).get("sub", ())
+                    types += [field["namedSub"]["type"] for field in fields]
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            message = f"CBMC's list of types can't be read: {error!r}"
+            raise EngineAnswerError(message) from error
 
     def prove(self, program: Path, *options: str) -> None:
         """Refuse the measurement if a check in the program can fail."""
@@ -263,6 +343,30 @@ def _estimate(approxmc: Path, formula: _Formula, timeout: float) -> int:
     # An estimate can be a little above the highest possible count, but not more.
     most = math.floor(formula.most * (1 + EPSILON))
     return _number(r"^s mc (\d+)$", output, most, "ApproxMC")
+
+
+def _try_all(programs: Programs, macros: Sequence[str], timeout: float) -> Trial:
+    """Compile the user's code and run it once for every secret."""
+    program = programs.test.with_name("lm_test")
+    driver = programs.driver.with_suffix(".o")
+    # The driver doesn't get the user's macros, so they can't change it.
+    run(["gcc", "-O1", "-c", programs.driver, "-o", driver], timeout=timeout)
+    # -w: the warnings are about the user's code, and nobody would see them.
+    run(["gcc", "-w", "-O1", *macros, programs.test, driver, "-o", program, "-lm"], timeout=timeout)
+    try:
+        done = run([program, program.parent], timeout=timeout, ok=(0, _TOO_LARGE, _STOPPED))
+    except EngineTimeoutError:
+        return Trial(skipped=f"it took longer than {timeout:g} s")
+    if done.returncode == _TOO_LARGE:
+        return Trial(skipped="the secret is larger than 16 bits")
+    outputs = done.stdout.split("\n")[:-1]
+    if done.returncode == _STOPPED:
+        secret = outputs[-1].removeprefix("stopped ")
+        message = (
+            f"the code crashed or ended the program when it ran with the secret {secret} (hex)"
+        )
+        raise RefusedError(message)
+    return Trial(len(outputs), len(set(outputs)))
 
 
 def _number(pattern: str, output: str, most: int, name: str) -> int:

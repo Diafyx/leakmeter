@@ -123,7 +123,15 @@ def test_build(tmp_path: Path) -> None:
     out.mkdir()
     programs = build(load(path), out)
     texts = {p.name: p.read_text(encoding="utf-8") for p in out.iterdir()}
-    assert sorted(texts) == ["lm_count.c", "lm_safety.c", "lm_same_output.c", "lm_test.c"]
+    assert sorted(texts) == [
+        "lm_count.c",
+        "lm_driver.c",
+        "lm_safety.c",
+        "lm_same_output.c",
+        "lm_test.c",
+    ]
+    # The driver is compiled on its own, so no name in the harness can clash with it.
+    assert '#include "' not in texts.pop(programs.driver.name)
     for text in texts.values():
         assert f'#include "{path.as_posix()}"\n#if LM_OBS_BYTES != 2\n#error ' in text
     safety = texts[programs.safety.name]

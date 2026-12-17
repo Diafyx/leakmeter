@@ -11,7 +11,15 @@ import pytest
 from leakmeter import measure as module
 from leakmeter.engines import EngineError, EngineNotFoundError, EngineTimeoutError
 from leakmeter.harness import Harness, load
-from leakmeter.measure import DELTA, EngineAnswerError, RefusedError, Result, measure
+from leakmeter.measure import (
+    DELTA,
+    NOT_ALLOWED,
+    EngineAnswerError,
+    RefusedError,
+    Result,
+    Trial,
+    measure,
+)
 
 # Two output bytes: the first has 3 bits that can change, the second is always 7.
 MAPS = (
@@ -21,6 +29,27 @@ MAPS = (
 )
 FORMULA = "p cnf 9 2\n1 2 0\n-3 4 0\n" + MAPS
 SYMBOLS = 'Symbol......: main\nValue.......: {\n  asm("" : "+r"(x));\n}\n\nSymbol......: other\n'
+
+
+def types(**symbols: object) -> str:
+    """Write a symbol listing the way CBMC does."""
+    table = {
+        name.replace("lm_s", "main::1::lm_s"): {"type": kind} for name, kind in symbols.items()
+    }
+    return json.dumps([{"program": "x"}, {"symbolTable": table}], indent=2)
+
+
+def struct(*fields: object) -> object:
+    """Return a struct type."""
+    return {
+        "id": "struct",
+        "namedSub": {"components": {"sub": [{"namedSub": {"type": field}} for field in fields]}},
+    }
+
+
+CHAR = {"id": "unsignedbv"}
+BOOL = {"id": "c_bool"}
+TAG = {"id": "struct_tag", "namedSub": {"identifier": {"id": "tag"}}}
 FAILED = {"description": "end reached", "status": "FAILURE"}
 
 
@@ -30,6 +59,7 @@ class Fakes:
     def __init__(self) -> None:
         """Start with a function that has 5 outcomes and passes every check."""
         self.symbols = SYMBOLS
+        self.types = types(lm_s=CHAR)
         self.used = "\nmain /* main */\n\nused /* used */\n"
         self.safety: object = []
         self.count: object = [FAILED]
@@ -37,12 +67,14 @@ class Fakes:
         self.formula = FORMULA
         self.ganak: str | None = "c o hello\nc s exact arb int 5\n"
         self.approxmc: str | None = "s mc 5\n"
+        self.trial: str | None = "".join(f"{i % 5:02x}07\n" for i in range(256))
+        self.trial_code = 0
         self.commands: list[list[str]] = []
         self.timeouts: dict[str, float] = {}
         self.counted = ""
 
     def run(
-        self, command: list[str | Path], *, timeout: float, ok: Collection[int]
+        self, command: list[str | Path], *, timeout: float, ok: Collection[int] = (0,)
     ) -> subprocess.CompletedProcess[str]:
         """Stand in for engines.run."""
         arguments = [str(part) for part in command]
@@ -50,12 +82,17 @@ class Fakes:
         name, last = arguments[0], Path(arguments[-1])
         self.timeouts[name] = timeout
         code = 0
-        if name != "cbmc":
+        if name == "gcc":
+            answer: str | None = ""
+        elif Path(name).name == "lm_test":
+            answer, code = self.trial, self.trial_code
+            assert code in ok
+        elif name != "cbmc":
             self.counted = last.read_text(encoding="utf-8")
             answer = self.ganak if name == "ganak" else self.approxmc
             assert 20 in ok
         elif "--show-symbol-table" in arguments:
-            answer = self.symbols
+            answer = self.types if "--json-ui" in arguments else self.symbols
         elif "--list-goto-functions" in arguments:
             answer = self.used
         elif "--outfile" in arguments:
@@ -112,8 +149,10 @@ def test_options(fakes: Fakes, target: Harness) -> None:
     measure(target, unwind=9, defines=["SIZE=4"])
     cbmc = [command for command in fakes.commands if command[0] == "cbmc"]
     assert all(command[1:4] == ["-DSIZE=4", "--unwind", "9"] for command in cbmc)
-    safety = next(c for c in cbmc if c[-1].endswith("lm_safety.c") and "--json-ui" in c)
-    assert {"--unwinding-assertions", "--no-self-loops-to-assumptions"} < set(safety)
+    safety = next(
+        c for c in cbmc if c[-1].endswith("lm_safety.c") and "--unwinding-assertions" in c
+    )
+    assert "--no-self-loops-to-assumptions" in safety
     assert "--no-standard-checks" not in safety
     assert fakes.commands[-1][:-1] == ["ganak", "--mode", "0", "--prob", "0"]
 
@@ -273,6 +312,85 @@ def test_no_compiler(monkeypatch: pytest.MonkeyPatch, target: Harness) -> None:
     monkeypatch.setattr("shutil.which", lambda _: None)
     with pytest.raises(EngineNotFoundError, match="gcc was not found"):
         measure(target, unwind=9)
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        types(lm_s=BOOL),
+        types(lm_s={"id": "array", "sub": [BOOL]}),
+        types(lm_s=TAG, tag=struct(CHAR, {"id": "array", "sub": [BOOL]})),
+        types(lm_s=TAG, tag=struct({"id": "c_bit_field", "sub": [BOOL]})),
+    ],
+)
+def test_bool_in_the_secret(fakes: Fakes, target: Harness, listing: str) -> None:
+    """CBMC would count values that a _Bool can't hold."""
+    fakes.types = listing
+    with pytest.raises(RefusedError, match="the secret has a _Bool in it"):
+        measure(target, unwind=9)
+
+
+def test_bool_behind_a_pointer(fakes: Fakes, target: Harness) -> None:
+    """Only what is stored in the secret matters. A struct can point to itself."""
+    pointers = ({"id": "pointer", "sub": [kind]} for kind in (BOOL, TAG))
+    fakes.types = types(lm_s=TAG, tag=struct(*pointers, TAG))
+    assert measure(target, unwind=9).label == "proven"
+
+
+@pytest.mark.parametrize("listing", ["", types(other=CHAR), types(lm_s=TAG), types(lm_s=[])])
+def test_unreadable_types(fakes: Fakes, target: Harness, listing: str) -> None:
+    """If the type of the secret is not clear, there is no result."""
+    fakes.types = listing
+    with pytest.raises(EngineAnswerError, match="types can't be read"):
+        measure(target, unwind=9)
+
+
+def test_not_allowed(fakes: Fakes, target: Harness) -> None:
+    """Without permission, nothing is compiled or run."""
+    assert measure(target, unwind=9).trial == NOT_ALLOWED
+    assert NOT_ALLOWED.skipped
+    assert {command[0] for command in fakes.commands} == {"cbmc", "ganak"}
+
+
+def test_trial(fakes: Fakes, target: Harness) -> None:
+    """With permission, every secret is tried on the real code."""
+    result = measure(target, unwind=9, defines=["SIZE=4"], timeout=7, allow_run=True)
+    assert result.trial == Trial(secrets=256, outcomes=5)
+    assert result.label == "proven"
+    driver, compiler, program = fakes.commands[-3:]
+    assert driver[0] == compiler[0] == "gcc"
+    assert "-DSIZE=4" not in driver
+    assert "-DSIZE=4" in compiler
+    assert fakes.timeouts["gcc"] == fakes.timeouts[program[0]] == 7
+
+
+@pytest.mark.parametrize(("ganak", "counted"), [("c s exact arb int 4\n", "4"), (None, "6 to 8")])
+def test_trial_differs(fakes: Fakes, target: Harness, ganak: str | None, counted: str) -> None:
+    """If the two ways don't agree, both numbers are in the reason."""
+    fakes.ganak, fakes.approxmc = ganak, "s mc 10\n"
+    reason = f"engines count {counted} outcomes, .* all 256 secrets gives 5"
+    with pytest.raises(RefusedError, match=reason):
+        measure(target, unwind=9, allow_run=True)
+
+
+def test_trial_stopped(fakes: Fakes, target: Harness) -> None:
+    """A crash is refused, and the reason names the secret."""
+    fakes.trial, fakes.trial_code = "0007\nstopped 2a 01\n", 4
+    with pytest.raises(RefusedError, match=r"with the secret 2a 01 \(hex\)"):
+        measure(target, unwind=9, allow_run=True)
+
+
+@pytest.mark.parametrize(
+    ("trial", "code", "reason"),
+    [("", 3, "the secret is larger than 16 bits"), (None, 0, "it took longer than 7 s")],
+)
+def test_trial_skipped(
+    fakes: Fakes, target: Harness, trial: str | None, code: int, reason: str
+) -> None:
+    """The proof still counts, and the result says what was not checked."""
+    fakes.trial, fakes.trial_code = trial, code
+    result = measure(target, unwind=9, timeout=7, allow_run=True)
+    assert (result.label, result.trial) == ("proven", Trial(skipped=reason))
 
 
 def test_every_error_is_an_engine_error() -> None:
