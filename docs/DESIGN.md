@@ -167,6 +167,11 @@ Claude, CI and a person at a terminal all get the same answer.
 `leakmeter setup`, `leakmeter measure`, `leakmeter compare`, `leakmeter check` (for CI) and
 `leakmeter serve` (starts the MCP server).
 
+`leakmeter measure` ends with exit code 0 if it measured, 1 on an error, 2 if the command line is
+wrong and 3 if it refused. Its JSON always has the same keys. A key without a value is `null`, and
+there is no number unless the exit code is 0. `--allow-run` can't be shortened, so nobody agrees
+to run code by accident.
+
 ### Starting the server
 
 The plugin starts the MCP server with `uvx`, which fetches the exact leakmeter version from PyPI
@@ -214,7 +219,8 @@ sets `LEAKMETER_HOME` to `${CLAUDE_PLUGIN_DATA}`, which survives plugin updates.
 
 ## 9. Reports
 
-The first line is for any developer. Details follow for experts.
+The first line is for any developer. Details follow for experts. This is the plan for the plugin.
+`leakmeter measure` prints the numbers and the assumptions, without the plain first line.
 
 ```
 login() tells an attacker whether an account exists.
