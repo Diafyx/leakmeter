@@ -111,7 +111,7 @@ def build(harness: Harness, folder: Path) -> Programs:
         count=folder / "lm_count.c",
         test=folder / "lm_test.c",
     )
-    _write(programs.safety, start + _for_cbmc(_SAFETY))
+    _write(programs.safety, _CHECK_ASSUMPTIONS + start + _MUST_RETURN + _for_cbmc(_SAFETY))
     _write(programs.same_output, start + _for_cbmc(_same_output(harness.obs_bytes)))
     _write(programs.count, start + _for_cbmc(_count(harness.obs_bytes)))
     _write(programs.test, start + _TEST)
@@ -170,11 +170,33 @@ def _start(include: str, obs_bytes: int) -> str:
 """
 
 
+# CBMC silently leaves out every secret that breaks an assumption or ends the
+# program, so the count would be too low. These make it report them instead.
+_CHECK_ASSUMPTIONS = """\
+#define __CPROVER_assume(...) \\
+  __CPROVER_assert((__VA_ARGS__), "the code must not skip secrets with __CPROVER_assume")
+"""
+_MUST_RETURN = "#undef __CPROVER_assume\n" + "".join(
+    f"void {name}({argument}) {{\n"
+    f'  __CPROVER_assert(0, "the function must return, but it can call {name}()");\n'
+    "  __CPROVER_assume(0);\n"
+    "}\n"
+    for name, argument in (
+        ("exit", "int lm_status"),
+        ("_Exit", "int lm_status"),
+        ("abort", "void"),
+        ("pthread_exit", "void *lm_value"),
+        ("thrd_exit", "int lm_status"),
+    )
+)
+
+
 def _for_cbmc(body: str) -> str:
     """Return a main function that runs the body for any possible secret."""
     return f"""\
 lm_secret_t nondet_lm_secret(void);
 unsigned char nondet_lm_byte(void);
+void __CPROVER_initialize(void);
 int main(void) {{
   lm_secret_t lm_s = nondet_lm_secret();
   __CPROVER_assume(lm_valid(&lm_s));
@@ -190,7 +212,12 @@ _SAFETY = """\
 
 
 def _same_output(obs_bytes: int) -> str:
-    """Run the function twice on one secret. Both outputs must match."""
+    """Run the function twice on one secret. Both outputs must match.
+
+    Before the second run, CBMC sets every global and static variable again.
+    Without that, the second run could reuse a value that the first one kept,
+    such as a random number, and the outputs would match by accident.
+    """
     # One line per byte, not a loop: a loop would count against the loop bound.
     checks = "".join(
         f'  __CPROVER_assert(lm_a[{i}] == lm_b[{i}], "same secret, same output");\n'
@@ -199,6 +226,7 @@ def _same_output(obs_bytes: int) -> str:
     return f"""\
   unsigned char lm_a[LM_OBS_BYTES], lm_b[LM_OBS_BYTES];
   lm_observe(&lm_s, lm_a);
+  __CPROVER_initialize();
   lm_observe(&lm_s, lm_b);
 {checks}"""
 

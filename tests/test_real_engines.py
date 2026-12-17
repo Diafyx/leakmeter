@@ -4,8 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from leakmeter.engines import ENGINES, EngineFailedError, find, run
+from leakmeter.engines import ENGINES, EngineFailedError, EngineTimeoutError, find, run
 from leakmeter.harness import build, load
+from leakmeter.measure import RefusedError, Result, measure
 
 pytestmark = pytest.mark.engines
 
@@ -87,3 +88,91 @@ def test_real_compiler_sees_another_size(tmp_path: Path) -> None:
     programs = build(load(harness), out)
     with pytest.raises(EngineFailedError, match="LM_OBS_BYTES is not 1 here"):
         run([find("cbmc"), programs.safety], timeout=60)
+
+
+def real_measure(tmp_path: Path, body: str, *, valid: str = "1", before: str = "") -> Result:
+    """Measure a function with a one-byte secret s and a one-byte output."""
+    path = tmp_path / "harness.c"
+    path.write_text(
+        "#include <stdio.h>\n#include <stdlib.h>\n#include <pthread.h>\n"
+        "typedef unsigned char lm_secret_t;\n"
+        "#define LM_OBS_BYTES 1\n"
+        f"int lm_valid(const lm_secret_t *p) {{ unsigned s = *p; (void)s; return {valid}; }}\n"
+        f"{before}\n"
+        "void lm_observe(const lm_secret_t *p, unsigned char *o) {\n"
+        f"unsigned s = *p; {body} }}\n"
+    )
+    return measure(load(path), unwind=10)
+
+
+@pytest.mark.parametrize(
+    ("body", "before", "outcomes"),
+    [
+        ("o[0] = s == 42;", "", 2),
+        ("o[0] = 5;", "", 1),
+        ("o[0] = t[s & 7];", "static const unsigned char t[8] = {1, 5, 5, 7, 9, 1, 2, 3};", 6),
+        ("static int n; n++; o[0] = (s & 1) + n;", "", 2),
+        ('fprintf(stderr, "%u", s); puts("x"); o[0] = s & 3;', "", 4),
+        ("if (s > 255) abort(); o[0] = s & 3;", "", 4),
+        ('__asm__("" : "+r"(s)); o[0] = s & 3;', "", 4),
+        ("o[0] = s & 3;", 'int unused(int x) { __asm__("nop"); return x; }', 4),
+    ],
+)
+def test_real_measure(tmp_path: Path, body: str, before: str, outcomes: int) -> None:
+    """Known answers come out exact and proven."""
+    result = real_measure(tmp_path, body, before=before)
+    assert (result.outcomes, result.label) == (outcomes, "proven")
+
+
+@pytest.mark.parametrize(
+    ("body", "before", "reason"),
+    [
+        # CBMC alone calls each of these safe, and the count would be wrong.
+        ("if (s == 42) exit(1); o[0] = 0;", "", r"it can call exit\(\)"),
+        ("if (s == 42) _Exit(1); o[0] = 0;", "", r"it can call _Exit\(\)"),
+        ("if (s == 42) abort(); o[0] = 0;", "", r"it can call abort\(\)"),
+        ("if (s == 42) pthread_exit(0); o[0] = 0;", "", r"it can call pthread_exit\(\)"),
+        ("if (s == 42) while (1); o[0] = 0;", "", "past the loop bound of 10"),
+        ("if (s == 42) for (;;) {} o[0] = 0;", "", "past the loop bound of 10"),
+        ("__CPROVER_assume(s != 42); o[0] = 0;", "", "must not skip secrets"),
+        ('__asm__("xorl %0, %0" : "+r"(s)); o[0] = s;', "", r"lm_observe\(\) uses assembly"),
+        ("o[0] = (s & 1) + c;", "extern unsigned char c;", "can give different outputs"),
+        ("if (!c) c = rand() | 1; o[0] = s + c;", "static int c;", "can give different outputs"),
+        # CBMC reports these by itself.
+        ("", "", "can give different outputs"),
+        ("int t[4] = {0}; o[0] = t[s];", "", r"harness.c:\d+: .*bound"),
+        ("int i = 0; while (i < (int)s) i++; o[0] = i;", "", "past the loop bound of 10"),
+        ("o[0] = hidden(s);", "int hidden(int);", r"hidden\(\) has no source code"),
+    ],
+)
+def test_real_refusal(tmp_path: Path, body: str, before: str, reason: str) -> None:
+    """Functions whose count could be wrong are refused."""
+    with pytest.raises(RefusedError, match=reason):
+        real_measure(tmp_path, body, before=before)
+
+
+@pytest.mark.parametrize("valid", ["0", "s > 255"])
+def test_real_no_valid_secret(tmp_path: Path, valid: str) -> None:
+    """A harness that accepts no secret is refused."""
+    with pytest.raises(RefusedError, match="lm_valid accepts no secret"):
+        real_measure(tmp_path, "o[0] = s;", valid=valid)
+
+
+def test_real_code_that_does_not_compile(tmp_path: Path) -> None:
+    """The error shows what the compiler said."""
+    with pytest.raises(EngineFailedError, match="nothing_here"):
+        real_measure(tmp_path, "o[0] = nothing_here;")
+
+
+def test_real_estimate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """If Ganak runs out of time, ApproxMC's range holds the true count."""
+
+    def slow(*_: object) -> int:
+        message = "ganak ran too long"
+        raise EngineTimeoutError(message)
+
+    monkeypatch.setattr("leakmeter.measure._exact", slow)
+    result = real_measure(tmp_path, "o[0] = s % 200;")
+    assert result.label == "estimated"
+    assert result.low <= 200 <= result.high
+    assert result.high <= 256

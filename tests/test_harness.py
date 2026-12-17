@@ -125,8 +125,13 @@ def test_build(tmp_path: Path) -> None:
     texts = {p.name: p.read_text(encoding="utf-8") for p in out.iterdir()}
     assert sorted(texts) == ["lm_count.c", "lm_safety.c", "lm_same_output.c", "lm_test.c"]
     for text in texts.values():
-        assert text.startswith(f'#include "{path.as_posix()}"\n#if LM_OBS_BYTES != 2\n#error ')
-    assert "__CPROVER_assert" not in texts[programs.safety.name]
+        assert f'#include "{path.as_posix()}"\n#if LM_OBS_BYTES != 2\n#error ' in text
+    safety = texts[programs.safety.name]
+    assert safety.startswith("#define __CPROVER_assume(...)")
+    for name in ("exit", "_Exit", "abort", "pthread_exit", "thrd_exit"):
+        assert f"\nvoid {name}(" in safety
+    runs = texts[programs.same_output.name].split("__CPROVER_initialize();")
+    assert ["lm_observe(" in run for run in runs] == [True, True]
     for i in range(2):
         assert f"lm_a[{i}] == lm_b[{i}]" in texts[programs.same_output.name]
         assert f"__CPROVER_assume(lm_o{i} == lm_out[{i}]);" in texts[programs.count.name]
