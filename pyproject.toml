@@ -44,7 +44,7 @@ dev = [
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
     "ruff==0.17.6",
-    "typos==1.52.2",
+    "typos==1.53.0",
     "zizmor==1.33.1; python_version >= '3.11'",
 ]
 
