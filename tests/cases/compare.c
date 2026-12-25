@@ -7,6 +7,7 @@
 #endif
 
 typedef struct { uint8_t b[N]; } lm_secret_t;
+#define LM_OBS_BYTES 2
 
 static unsigned ticks;
 

@@ -2,14 +2,11 @@
  * Observable: the output text. */
 #include <stdint.h>
 
-#ifndef DIGITS
-#define DIGITS 16
-#define SHOWN 4
-#define LIMIT 10000000000000000ULL
-typedef uint64_t lm_secret_t;
-#else
+#define DIGITS 4
+#define SHOWN 2
+#define LIMIT 10000
 typedef uint16_t lm_secret_t;
-#endif
+#define LM_OBS_BYTES 4
 
 static void mask_number(uint64_t number, uint8_t *out) {
     for (int i = DIGITS - 1; i >= 0; i--) {

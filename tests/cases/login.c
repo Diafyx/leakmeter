@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 typedef uint16_t lm_secret_t;
+#define LM_OBS_BYTES 1
 
 #define GUESS 0x5A
 enum { OK = 0, NO_SUCH_USER = 1, WRONG_PASSWORD = 2, LOGIN_FAILED = 3 };

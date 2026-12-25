@@ -28,12 +28,7 @@ uv run leakmeter setup
 uv run pytest -m engines --no-cov
 ```
 
-If you change `poc/`, also run it on Linux x86-64 or WSL. It must end with `ALL PASSED`. [poc/README.md](poc/README.md) lists what you need.
-
-```bash
-bash poc/setup_engines.sh
-python3 poc/leakmeter_poc.py
-```
+These tests include 21 functions with a known answer, from `tests/cases/`. One of them takes several minutes.
 
 CI runs all of this on every pull request and reports one result, `ci-gate`. A pull request can only be merged when `ci-gate` passes.
 

@@ -2,6 +2,7 @@
 #include <stdint.h>
 
 typedef uint8_t lm_secret_t;
+#define LM_OBS_BYTES 1
 
 /* Reads memory that was never set, so the output is not decided by the secret. */
 uint8_t uninitialised(uint8_t secret) { uint8_t x[2]; x[0] = secret; return x[1]; }

@@ -2,6 +2,7 @@
 #include <stdint.h>
 
 typedef uint8_t lm_secret_t;
+#define LM_OBS_BYTES 1
 
 #ifndef LM_PUB
 #define LM_PUB 0

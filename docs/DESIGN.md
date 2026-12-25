@@ -28,7 +28,7 @@ attacker input. Repeated calls can leak more. Every report says so.
 
 ## 3. What we know works
 
-From the proof of concept in `poc/` (CBMC 6.11.0, Ganak 2.10.1, ApproxMC 4.4.2):
+From the tests in `tests/test_cases.py` (CBMC 6.11.0, Ganak 2.10.1, ApproxMC 4.4.2):
 
 - All 17 measured cases gave the expected answer, 16 of them proven.
 - All 4 functions that must be refused were refused.
@@ -61,7 +61,7 @@ Not tested yet: adding loop counters automatically, the MCP server, the Docker i
 If a check in step 3 fails, leakmeter gives no number. It says what failed and what to fix.
 
 Step 3 must keep CBMC's standard checks on. With them off, CBMC accepts a call to a function it
-has no source for, and a leak through that function is missed. `poc/cases/traps.c` covers this.
+has no source for, and a leak through that function is missed. `tests/cases/traps.c` covers this.
 
 CBMC leaves some behaviour out without a warning. A count could then be too low, so leakmeter
 checks for each of these itself and refuses the function:
@@ -256,7 +256,7 @@ CI has no person to ask, so the test program runs only with the `--allow-run` fl
 
 ## 11. Tests
 
-- Every case in `poc/` becomes a test, including all the functions that must be refused.
+- 17 functions with a known answer, and 4 that must be refused, are tests in `tests/test_cases.py`.
 - Exact counts are compared with trying every secret, wherever the secret is small enough.
 - ApproxMC results must fall in their stated range of the known answer.
 - Loop counters: the changed copy must give the same outputs as the original.
@@ -266,7 +266,7 @@ CI has no person to ask, so the test program runs only with the `--allow-run` fl
 
 | Milestone | Contents | Done when |
 |---|---|---|
-| M1 Core | package, engines, harness, measure, labels | all `poc/` cases pass as tests in CI |
+| M1 Core | package, engines, harness, measure, labels | all 21 known answer cases in `tests/test_cases.py` pass in CI |
 | M2 Observables | loop counters, text and length helpers, several attacker inputs, examples | an unedited early-exit compare gives 4.09 bits |
 | M3 Plugin | MCP server, skills, user prompt, reports | a new user can install it and measure the login example |
 | M4 CI and release | check command, baseline, Docker image, docs, PyPI | v0.1.0 is tagged and installable |
