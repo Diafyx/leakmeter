@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from leakmeter.cli import main
 from leakmeter.engines import ENGINES, EngineFailedError, EngineTimeoutError, find, run
 from leakmeter.harness import build, load
 from leakmeter.measure import RefusedError, Result, Trial, measure
@@ -269,3 +270,17 @@ def test_real_estimate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     assert result.label == "estimated"
     assert result.low <= 200 <= result.high
     assert result.high <= 256
+
+
+def test_real_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """The README shows exactly what the command prints for the login example."""
+    root = Path(__file__).parents[1]
+    monkeypatch.chdir(root)
+    harness = "examples/login/harness.c"
+    assert main(["measure", harness]) == 0
+    assert f"```\n{capsys.readouterr().out}```\n" in (root / "README.md").read_text("utf-8")
+
+    assert main(["measure", harness, "-D", "GENERIC_ERROR", "--allow-run"]) == 0
+    out = capsys.readouterr().out
+    assert "1.00 bits per call (2 outcomes), proven" in out
+    assert "yes, 512 secrets gave 2 outcomes" in out
