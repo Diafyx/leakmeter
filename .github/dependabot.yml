@@ -2,8 +2,8 @@
 # each major update gets its own. A new version waits 14 days, so a bad release
 # is usually found before it gets here. Security fixes do not wait.
 #
-# Dependabot cannot see the engine versions in poc/setup_engines.sh or
-# UV_VERSION in the CI workflow.
+# Dependabot cannot see the engine versions in src/leakmeter/engines.py and
+# src/leakmeter/setup.py, or UV_VERSION in the CI workflow.
 version: 2
 updates:
   # The developer tools in pyproject.toml.

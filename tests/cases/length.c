@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 typedef uint8_t lm_secret_t;
+#define LM_OBS_BYTES 1
 
 static uint8_t to_text(uint8_t value, uint8_t *out) {
     uint8_t len = 0;

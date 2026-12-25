@@ -49,12 +49,18 @@ jobs:
   test:
     name: test (${{ matrix.os }}, ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # At 15, macOS jobs were cancelled before their first step ran.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.10", "3.15"]
+        # macOS runners are often busy, so a pull request runs one macOS job.
+        # Pushes to main still run both.
+        exclude:
+          - os: ${{ github.event_name == 'pull_request' && 'macos-latest' || 'none' }}
+            python: "3.10"
     env:
       UV_PYTHON: ${{ matrix.python }}
     steps:
@@ -73,20 +79,19 @@ jobs:
           uv build --wheel
           uv run --isolated --no-project --with dist/*.whl leakmeter --version
 
-  # Measures functions with known answers and checks that unsafe ones are
-  # refused. The engines are downloaded every time, so their checksums are
-  # checked on every run.
-  poc:
-    name: poc
+  # Runs the tests that need the real engines. They measure functions with
+  # known answers and check that unsafe ones are refused. The engines are
+  # downloaded every time, so their checksums are checked on every run.
+  engines:
+    name: engines
     # Not ubuntu-latest: the CBMC package is built for Ubuntu 24.04.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # One case waits for Ganak to run out of time, then for ApproxMC.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Download the engines
-        run: bash poc/setup_engines.sh
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.UV_VERSION }}
@@ -96,15 +101,13 @@ jobs:
         run: uv run --locked leakmeter setup --yes
       - name: Run the tests that need the real engines
         run: uv run --locked pytest -m engines --no-cov
-      - name: Run the proof of concept
-        run: python3 -u poc/leakmeter_poc.py
 
   # The single required check. It passes only if every job above succeeded.
   # Add each new job to `needs`.
   ci-gate:
     name: ci-gate
     if: always()
-    needs: [lint, test, poc]
+    needs: [lint, test, engines]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
